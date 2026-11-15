@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:collection/collection.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:pdfrx_engine/pdfrx_engine.dart';
 import 'package:synchronized/extension.dart';
@@ -149,11 +151,14 @@ PdfDocumentRefKey _uriDocumentKey(Uri uri, Map<String, String>? headers, bool wi
   final normalizedHeaders = <String, String>{};
   headers?.forEach((name, value) => normalizedHeaders[name.toLowerCase()] = value);
   final names = normalizedHeaders.keys.toList()..sort();
-  return PdfDocumentRefKey(uri.toString(), [
-    'uri',
-    withCredentials,
-    for (final name in names) (name, normalizedHeaders[name]!),
-  ]);
+  final headerDigest = sha256.convert(
+    utf8.encode(
+      jsonEncode([
+        for (final name in names) [name, normalizedHeaders[name]],
+      ]),
+    ),
+  );
+  return PdfDocumentRefKey(uri.toString(), ['uri', withCredentials, headerDigest.toString()]);
 }
 
 /// A [PdfDocumentRef] that loads the document from network.

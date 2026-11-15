@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Java
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -158,11 +158,11 @@ jobs:
 
       - name: Prepare PDFium native asset for macOS Flutter tests - ${{ matrix.package_manager }}
         working-directory: packages/pdfium_dart
-        run: dart test test/pdfium_test.dart
+        run: dart test test/pdfium_test.dart test/native_assets_manifest_test.dart
 
       - name: Test pdfrx on macOS - ${{ matrix.package_manager }}
         working-directory: packages/pdfrx
-        run: flutter test test/pdfium_loading_test.dart
+        run: flutter test test/pdfium_loading_test.dart test/pdf_viewer_visible_render_state_test.dart
 
       - name: Test process-wide PDFium gate
         timeout-minutes: 5

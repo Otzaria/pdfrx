@@ -69,7 +69,7 @@ void main() {
         206,
         headers: {
           'content-range': 'bytes $start-$last/${content.length}',
-          'cache-control': 'private, must-revalidate, max-age=3600',
+          'cache-control': 'private,must-revalidate,max-age=3600',
           'date': HttpDate.format(DateTime.now()),
         },
       );

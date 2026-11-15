@@ -11,6 +11,7 @@ void main() {
     final withCookies = PdfDocumentRefUri(uri, withCredentials: true);
 
     expect(alice.key, isNot(bob.key));
+    expect(alice.key.parts.toString(), isNot(contains('Bearer alice')));
     expect(alice.resolveListenable(), isNot(same(bob.resolveListenable())));
     expect(alice.key, isNot(anonymous.key));
     expect(anonymous.key, isNot(withCookies.key));
