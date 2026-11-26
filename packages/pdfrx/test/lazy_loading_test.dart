@@ -21,6 +21,25 @@ final binding = TestWidgetsFlutterBinding.ensureInitialized();
 final _fixture = File('test/assets/multipage40.pdf');
 var _requestSequence = 0;
 
+typedef _ViewerCleanup = Future<void> Function();
+
+void _testViewerWidgets(
+  String description,
+  Future<void> Function(WidgetTester tester, void Function(_ViewerCleanup) addCleanup) body,
+) {
+  testWidgets(description, (tester) async {
+    final cleanups = <_ViewerCleanup>[];
+    try {
+      await body(tester, cleanups.add);
+    } finally {
+      // Flutter 3.47 checks timer invariants before addTearDown callbacks run.
+      for (final cleanup in cleanups.reversed) {
+        await cleanup();
+      }
+    }
+  });
+}
+
 /// Serves `_fixture` over a fake network, honouring `Range` the way S3 does.
 ///
 /// [requestLog] records the requests so tests can assert what was fetched.
@@ -61,6 +80,7 @@ MockClient _rangeAwareServer({
 
 Future<PdfDocument?> _pumpViewer(
   WidgetTester tester, {
+  required void Function(_ViewerCleanup) addCleanup,
   required bool onDemand,
   required List<String> requestLog,
   Duration latency = Duration.zero,
@@ -75,7 +95,7 @@ Future<PdfDocument?> _pumpViewer(
   );
 
   PdfDocument? captured;
-  addTearDown(() async {
+  addCleanup(() async {
     final document = captured;
     await tester.pumpWidget(const SizedBox.shrink());
     // Let the viewer's trailing-load delay observe its disposed state, then
@@ -161,18 +181,18 @@ void main() {
   });
 
   group('loadPageDimensionsOnDemand', () {
-    testWidgets('off: every page in the document is measured up front', (tester) async {
+    _testViewerWidgets('off: every page in the document is measured up front', (tester, addCleanup) async {
       final log = <String>[];
-      final doc = await _pumpViewer(tester, onDemand: false, requestLog: log);
+      final doc = await _pumpViewer(tester, addCleanup: addCleanup, onDemand: false, requestLog: log);
 
       expect(doc, isNotNull, reason: 'onDocumentChanged should have fired');
       expect(doc!.pages.length, 40);
       expect(_measuredCount(doc), 40, reason: 'eager loading must measure every page without scrolling');
     });
 
-    testWidgets('on: only pages near the viewport are measured', (tester) async {
+    _testViewerWidgets('on: only pages near the viewport are measured', (tester, addCleanup) async {
       final log = <String>[];
-      final doc = await _pumpViewer(tester, onDemand: true, requestLog: log);
+      final doc = await _pumpViewer(tester, addCleanup: addCleanup, onDemand: true, requestLog: log);
 
       expect(doc, isNotNull);
       expect(doc!.pages.length, 40, reason: 'page count still comes from the page tree');
@@ -188,13 +208,13 @@ void main() {
       );
     });
 
-    testWidgets('on: fetches strictly less than the whole file', (tester) async {
+    _testViewerWidgets('on: fetches strictly less than the whole file', (tester, addCleanup) async {
       final onDemandLog = <String>[];
-      await _pumpViewer(tester, onDemand: true, requestLog: onDemandLog);
+      await _pumpViewer(tester, addCleanup: addCleanup, onDemand: true, requestLog: onDemandLog);
       final onDemandRequests = onDemandLog.length;
 
       final eagerLog = <String>[];
-      await _pumpViewer(tester, onDemand: false, requestLog: eagerLog);
+      await _pumpViewer(tester, addCleanup: addCleanup, onDemand: false, requestLog: eagerLog);
 
       expect(
         onDemandRequests,
@@ -205,18 +225,25 @@ void main() {
   });
 
   group('degraded networks', () {
-    testWidgets('server that ignores Range still opens the document', (tester) async {
+    _testViewerWidgets('server that ignores Range still opens the document', (tester, addCleanup) async {
       final log = <String>[];
-      final doc = await _pumpViewer(tester, onDemand: true, requestLog: log, supportRanges: false);
+      final doc = await _pumpViewer(
+        tester,
+        addCleanup: addCleanup,
+        onDemand: true,
+        requestLog: log,
+        supportRanges: false,
+      );
 
       expect(doc, isNotNull, reason: 'a 200 with the whole body must still work');
       expect(doc!.pages.length, 40);
     });
 
-    testWidgets('slow link does not lose the document', (tester) async {
+    _testViewerWidgets('slow link does not lose the document', (tester, addCleanup) async {
       final log = <String>[];
       final doc = await _pumpViewer(
         tester,
+        addCleanup: addCleanup,
         onDemand: true,
         requestLog: log,
         latency: const Duration(milliseconds: 120),
@@ -226,9 +253,15 @@ void main() {
       expect(doc!.pages.length, 40);
     });
 
-    testWidgets('a failing first request surfaces as an error, not a hang', (tester) async {
+    _testViewerWidgets('a failing first request surfaces as an error, not a hang', (tester, addCleanup) async {
       final log = <String>[];
-      final doc = await _pumpViewer(tester, onDemand: true, requestLog: log, failFirstNRequests: 99);
+      final doc = await _pumpViewer(
+        tester,
+        addCleanup: addCleanup,
+        onDemand: true,
+        requestLog: log,
+        failFirstNRequests: 99,
+      );
 
       expect(doc, isNull, reason: 'no document should be produced when every fetch 500s');
       expect(log, isNotEmpty, reason: 'it must have tried');
