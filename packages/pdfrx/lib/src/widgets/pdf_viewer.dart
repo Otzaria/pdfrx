@@ -27,6 +27,7 @@ import 'internals/page_link_loader.dart';
 import 'internals/pdf_error_widget.dart';
 import 'internals/pdf_viewer_key_handler.dart';
 import 'internals/text_selection_index.dart';
+import 'internals/text_semantics_cache.dart';
 import 'internals/widget_size_sniffer.dart';
 import 'layout/pdf_fit_mode.dart';
 import 'layout/pdf_page_layout_strategy.dart';
@@ -300,6 +301,7 @@ class _PdfViewerState extends State<PdfViewer>
   final _updateStream = BehaviorSubject<Matrix4>();
 
   final _textSelectionIndexes = TextSelectionIndexCache();
+  final _textSemanticsCache = PdfTextSemanticsCache();
   PdfPageTextCache? _textCache;
   PdfPageTextCacheLease? _textCacheLease;
   ({int? first, int? last, List<int> visible})? _textCachePins;
@@ -392,7 +394,11 @@ class _PdfViewerState extends State<PdfViewer>
   @override
   void didUpdateWidget(covariant PdfViewer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _layoutDirty = true;
+    _layoutDirty =
+        _layoutDirty ||
+        widget.params.layoutStrategy != oldWidget.params.layoutStrategy ||
+        widget.params.boundaryMargin != oldWidget.params.boundaryMargin ||
+        (widget.params.paging != null) != (oldWidget.params.paging != null);
     if (widget.params.linkHandlerParams?.enableAutoLinkDetection !=
         oldWidget.params.linkHandlerParams?.enableAutoLinkDetection) {
       _canvasLinkPainter.resetAll();
@@ -540,6 +546,7 @@ class _PdfViewerState extends State<PdfViewer>
     _textCacheLease = null;
     _textCachePins = null;
     _textCache = null;
+    _textSemanticsCache.clear();
     _textSelectionIndexes.clear();
     _pendingTextLoads.clear();
     _clearTextSelections(invalidate: false);
@@ -2275,9 +2282,9 @@ class _PdfViewerState extends State<PdfViewer>
 
       final children = <Widget>[];
       final text = _getCachedTextOrDelayLoadText(page.pageNumber);
-      if (text != null && text.fullText.trim().isNotEmpty && text.charRects.isNotEmpty) {
+      if (text != null && text.fullText.isNotEmpty && text.charRects.isNotEmpty) {
         var lineIndex = 0;
-        for (final line in _enumerateTextSemanticsLines(text)) {
+        for (final line in _textSemanticsCache.lines(text)) {
           final lineRect = line.bounds.toRectInDocument(page: page, pageRect: pageRect);
           final rectExternal = _documentToRenderBox(lineRect, renderBox);
           if (rectExternal == null || rectExternal.isEmpty) continue;
@@ -2351,28 +2358,6 @@ class _PdfViewerState extends State<PdfViewer>
     }
 
     return widgets;
-  }
-
-  Iterable<({String text, PdfRect bounds, PdfTextDirection direction})> _enumerateTextSemanticsLines(
-    PdfPageText pageText,
-  ) sync* {
-    var lineStart = 0;
-    for (var i = 0; i <= pageText.fullText.length; i++) {
-      if (i < pageText.fullText.length && pageText.fullText.codeUnitAt(i) != 0x0a) continue;
-
-      final lineEnd = i;
-      if (lineStart < lineEnd) {
-        final lineText = pageText.fullText.substring(lineStart, lineEnd).trim();
-        if (lineText.isNotEmpty) {
-          yield (
-            text: lineText,
-            bounds: pageText.charRects.boundingRect(start: lineStart, end: lineEnd),
-            direction: pageText.getFragmentForTextIndex(lineStart)?.direction ?? PdfTextDirection.ltr,
-          );
-        }
-      }
-      lineStart = i + 1;
-    }
   }
 
   TextDirection _toFlutterTextDirection(PdfTextDirection direction) {
@@ -3120,6 +3105,7 @@ class _PdfViewerState extends State<PdfViewer>
     if (!keepSelection) _clearTextSelections(invalidate: false);
     _updateTextCachePins(keepVisible: keepVisible, keepSelection: keepSelection);
     _textCache?.clear(keepPinned: true);
+    _textSemanticsCache.clear();
     _textSelectionIndexes.clear();
     _canvasLinkPainter.resetAll();
     _releaseCachedImages(keepVisible: keepVisible && widget.params.isVisible);
@@ -3898,10 +3884,6 @@ class _PdfViewerState extends State<PdfViewer>
     Duration duration = const Duration(milliseconds: 0),
     double? zoom,
   }) async {
-    // Clear any cached partial images to avoid stale tiles after
-    // going to the new matrix
-    _imageCache.releasePartialImages();
-
     zoom = zoom ?? _currentZoom;
     final tx = -documentOffset.dx * zoom;
     final ty = -documentOffset.dy * zoom;
@@ -6915,8 +6897,8 @@ class PdfViewerController extends ValueListenable<Matrix4> {
 
   /// Invalidates the current Widget display state.
   ///
-  /// Almost identical to `setState` but can be called outside the state.
-  void invalidate() => _state._invalidate(relayout: true);
+  /// Rebuilds the viewer, optionally preserving unchanged page geometry.
+  void invalidate({bool relayout = true}) => _state._invalidate(relayout: relayout);
 
   /// The text selection delegate.
   PdfTextSelectionDelegate get textSelectionDelegate => _state;
@@ -6977,7 +6959,9 @@ class PdfViewerController extends ValueListenable<Matrix4> {
     PdfFontLoadProgressCallback? onProgress,
     bool verbose = true,
   }) {
-    return document.associateFontManager(
+    final associatedDocument = document;
+    final associatedRef = documentRef;
+    return associatedDocument.associateFontManager(
       fontManager,
       onLoadComplete: (result) async {
         if (verbose) {
@@ -6992,10 +6976,10 @@ class PdfViewerController extends ValueListenable<Matrix4> {
           }
         }
         if (result.hasLoadedFonts) {
-          // Because the loading operation is asynchronous, the document might be already disposed when the font
-          // loading is completed; in that case, we should not try to reload the document.
-          final listenable = documentRef.resolveListenable();
-          if (listenable.document != null) {
+          final listenable = associatedRef.resolveListenable();
+          if (isReady &&
+              identical(document, associatedDocument) &&
+              identical(listenable.document, associatedDocument)) {
             await listenable.load(forceReload: true);
           }
         }

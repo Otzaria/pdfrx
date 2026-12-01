@@ -2331,6 +2331,42 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
+  testWidgets('a late font from a replaced document cannot reload the new document', (tester) async {
+    final first = _TestDocument(1, sourceName: 'font-first');
+    final second = _TestDocument(1, sourceName: 'font-second');
+    final manager = _GatedFontManager();
+    final controller = PdfViewerController();
+    var secondLoads = 0;
+    final firstRef = PdfDocumentRefDirect(first, autoDispose: false);
+    final secondRef = PdfDocumentRefByLoader(
+      (_) async {
+        secondLoads++;
+        return second;
+      },
+      key: PdfDocumentRefKey('font-second-loader'),
+      autoDispose: false,
+    );
+    Widget viewer(PdfDocumentRef ref) => MaterialApp(
+      home: PdfViewer(ref, controller: controller, fontManager: manager),
+    );
+    await tester.pumpWidget(viewer(firstRef));
+    await _pumpPaintWork(tester);
+    first.reportMissingFonts();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(manager.started.isCompleted, isTrue);
+    await tester.pumpWidget(viewer(secondRef));
+    await _pumpPaintWork(tester);
+    expect(controller.document, same(second));
+    manager.release.complete();
+    await _pumpPaintWork(tester);
+    expect(secondLoads, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() async {
+      await first.dispose();
+      await second.dispose();
+    });
+  });
+
   testWidgets('initial page callback failure falls back without stopping loading', (tester) async {
     final document = _TestDocument(9);
     addTearDown(document.dispose);
@@ -3555,6 +3591,29 @@ PdfViewerParams _sharedBudgetParams(PdfImageCacheBudget budget, {bool isVisible 
 );
 
 double _largePreviewScale(BuildContext context, PdfPage page, PdfViewerController controller, double scale) => 10;
+
+class _GatedFontManager extends PdfFontManager {
+  _GatedFontManager() : super(resolvers: const []);
+  final started = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<PdfFontLoadResult> loadMissingFonts(
+    Iterable<PdfFontQuery> queries, {
+    PdfFontResolveContext context = const PdfFontResolveContext(),
+    bool reloadFonts = true,
+    PdfFontLoadProgressCallback? onProgress,
+  }) async {
+    started.complete();
+    await release.future;
+    return PdfFontLoadResult(
+      loaded: [PdfLoadedFont(query: queries.first, targetFace: queries.first.face, length: 1)],
+      unresolved: const [],
+      failed: const [],
+      fontsReloaded: true,
+    );
+  }
+}
 
 class _TestFontManager extends PdfFontManager {
   _TestFontManager() : super(resolvers: const []);

@@ -73,7 +73,11 @@ MockClient _rangeAwareServer({
     return http.Response.bytes(
       slice,
       206,
-      headers: {'content-range': 'bytes $start-$end/${bytes.length}', 'content-length': '${slice.length}'},
+      headers: {
+        'etag': '"stable"',
+        'content-range': 'bytes $start-$end/${bytes.length}',
+        'content-length': '${slice.length}',
+      },
     );
   });
 }
