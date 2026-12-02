@@ -2331,6 +2331,32 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
+  testWidgets('a superseded animated navigation completes without changing the newer destination', (tester) async {
+    final document = _TestDocument(10);
+    addTearDown(document.dispose);
+    final controller = PdfViewerController();
+    await tester.pumpWidget(
+      MaterialApp(home: PdfViewer(PdfDocumentRefDirect(document, autoDispose: false), controller: controller)),
+    );
+    await _pumpPaintWork(tester);
+    var firstCompleted = false;
+    unawaited(
+      controller
+          .goToPage(pageNumber: 8, duration: const Duration(milliseconds: 500))
+          .then((_) => firstCompleted = true),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await controller.goToPage(pageNumber: 2, duration: Duration.zero);
+    await _pumpPaintWork(tester);
+    expect(firstCompleted, isTrue);
+    expect(controller.pageNumber, 2);
+    await controller
+        .goTo(controller.value, duration: Duration.zero)
+        .timeout(const Duration(seconds: 1), onTimeout: () {});
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a late font reload preserves the current page', (tester) async {
     final documents = <_TestDocument>[];
     final manager = _GatedFontManager();

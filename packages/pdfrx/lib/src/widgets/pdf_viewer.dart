@@ -255,7 +255,6 @@ class _PdfViewerState extends State<PdfViewer>
   PdfViewerController? _controller;
   late final _txController = _PdfViewerTransformationController(this);
   late final AnimationController _animController;
-  Animation<Matrix4>? _animGoTo;
   int _animationResettingGuard = 0;
 
   PdfDocument? _document;
@@ -3783,13 +3782,22 @@ class _PdfViewerState extends State<PdfViewer>
     Duration duration = const Duration(milliseconds: 200),
     PdfPageAnchor? anchor,
   }) async {
+    await _animateTo(destination, duration: duration, anchor: anchor);
+  }
+
+  Future<bool> _animateTo(
+    Matrix4? destination, {
+    Duration duration = const Duration(milliseconds: 200),
+    PdfPageAnchor? anchor,
+  }) async {
+    Animation<Matrix4>? animation;
     void update() {
       if (_animationResettingGuard != 0) return;
-      _txController.setValueWithoutNormalization(_animGoTo!.value);
+      _txController.setValueWithoutNormalization(animation!.value);
     }
 
     try {
-      if (destination == null) return; // do nothing
+      if (destination == null) return false;
       _confinedSpread = null;
       _stopInteractiveViewerAnimation();
       _animationResettingGuard++;
@@ -3798,13 +3806,16 @@ class _PdfViewerState extends State<PdfViewer>
       final destinationInSafeRange = _makeMatrixInSafeRange(destination, forceClamp: true, anchor: anchor);
       if (duration == Duration.zero) {
         _txController.setValueWithoutNormalization(destinationInSafeRange);
-        return;
+        return true;
       }
-      _animGoTo = Matrix4Tween(begin: _txController.value, end: destinationInSafeRange).animate(_animController);
-      _animGoTo!.addListener(update);
-      await _animController.animateTo(1.0, duration: duration, curve: Curves.easeInOut);
+      animation = Matrix4Tween(begin: _txController.value, end: destinationInSafeRange).animate(_animController);
+      animation.addListener(update);
+      await _animController.animateTo(1.0, duration: duration, curve: Curves.easeInOut).orCancel;
+      return true;
+    } on TickerCanceled {
+      return false;
     } finally {
-      _animGoTo?.removeListener(update);
+      animation?.removeListener(update);
     }
   }
 
@@ -3869,7 +3880,7 @@ class _PdfViewerState extends State<PdfViewer>
     _gotoTargetPageNumber = pageNumber;
 
     final pageMatrix = _calcMatrixForPage(pageNumber: targetPageNumber, anchor: anchor);
-    await _goTo(
+    final completed = await _animateTo(
       _calcMatrixForClampedToNearestBoundary(
         _snapDestination(pageMatrix, pageNumber: targetPageNumber)!,
         viewSize: _viewSize!,
@@ -3878,7 +3889,7 @@ class _PdfViewerState extends State<PdfViewer>
       duration: duration,
       anchor: anchor,
     );
-    _setCurrentPageNumber(targetPageNumber);
+    if (completed) _setCurrentPageNumber(targetPageNumber);
   }
 
   /// Scrolls/zooms so that the specified PDF document coordinate appears at
