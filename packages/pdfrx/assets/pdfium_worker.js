@@ -1953,7 +1953,7 @@ function _loadPagesInLimitedTime(docHandle, pagesLoadedCountSoFar, maxPageCountT
  * @param {number[]} loadedPageIndices
  * @param {number|null} maxPageCountToLoadAdditionally
  * @param {number} timeoutMs
- * @returns {Promise<PdfPage[]>}
+ * @returns {Promise<{pages: PdfPage[], missingFonts: Object}>}
  */
 async function _loadPagesInLimitedTimeAsync(
   docHandle,
@@ -1996,7 +1996,7 @@ async function _loadPagesInLimitedTimeAsync(
  * @param {number} docHandle
  * @param {number[]} pageIndices
  * @param {number} timeoutMs
- * @returns {Promise<PdfPage[]>}
+ * @returns {Promise<{pages: PdfPage[], missingFonts: Object}>}
  */
 async function _loadPageIndicesInLimitedTimeAsync(docHandle, pageIndices, timeoutMs, lifetime) {
   const pageCount = Pdfium.wasmExports.FPDF_GetPageCount(docHandle);
