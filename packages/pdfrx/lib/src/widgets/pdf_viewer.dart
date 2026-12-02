@@ -520,6 +520,7 @@ class _PdfViewerState extends State<PdfViewer>
       return;
     }
 
+    final reloadPage = _documentRefKey == widget.documentRef.key ? (_pageNumber ?? _initialPageNumber) : null;
     _documentGeneration++;
 
     if (Pdfrx.debugLazyLoading) {
@@ -553,7 +554,7 @@ class _PdfViewerState extends State<PdfViewer>
     _pagesBeingMeasured.clear();
     _measurementFailures.clear();
     _pageNumber = null;
-    _initialPageNumber = null;
+    _initialPageNumber = reloadPage;
     // Wake any load-finished wait for the previous document; it sees _document change and bails out.
     _completeInitialPageImageWaiter();
     _documentLoadFinishedNotified = false;
@@ -1101,7 +1102,10 @@ class _PdfViewerState extends State<PdfViewer>
     final isViewSizeChanged = oldSize != viewSize;
     _viewSize = viewSize;
     if (isViewSizeChanged) _layoutDirty = true;
-    final isLayoutChanged = _relayoutPages();
+    // Metadata re-anchoring starts a new navigation; defer it until the active jump finishes.
+    final isLayoutChanged = isViewSizeChanged || !_animController.isAnimating || _layout == null
+        ? _relayoutPages()
+        : false;
 
     _recalculateMetrics();
     _calcZoomStopTable();
