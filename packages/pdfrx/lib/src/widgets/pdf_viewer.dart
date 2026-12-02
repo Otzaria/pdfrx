@@ -1101,10 +1101,13 @@ class _PdfViewerState extends State<PdfViewer>
     final isViewSizeChanged = oldSize != viewSize;
     _viewSize = viewSize;
     if (isViewSizeChanged) _layoutDirty = true;
-    // Metadata re-anchoring starts a new navigation; defer it until the active jump finishes.
-    final isLayoutChanged = isViewSizeChanged || !_animController.isAnimating || _layout == null
-        ? _relayoutPages()
-        : false;
+    // Defer metadata re-anchoring during a jump, but keep layout indices valid after page count changes.
+    final isLayoutChanged =
+        (isViewSizeChanged ||
+            !_animController.isAnimating ||
+            _layout == null ||
+            (_layoutDirty && _layout!.pageLayouts.length != _document?.pages.length)) &&
+        _relayoutPages();
 
     _recalculateMetrics();
     _calcZoomStopTable();
@@ -1286,7 +1289,9 @@ class _PdfViewerState extends State<PdfViewer>
 
   int _resolveInitialPageNumber() {
     final initialPageNumber = _initialPageNumber;
-    if (initialPageNumber != null) return initialPageNumber;
+    if (initialPageNumber != null) {
+      return _initialPageNumber = _clampInitialPageNumber(_document!, initialPageNumber);
+    }
     int calculatedPageNumber;
     try {
       calculatedPageNumber = _calcInitialPageNumber();
@@ -3917,7 +3922,7 @@ class _PdfViewerState extends State<PdfViewer>
     Duration duration = const Duration(milliseconds: 200),
   }) async {
     _gotoTargetPageNumber = pageNumber;
-    await _goTo(
+    final completed = await _animateTo(
       _snapDestination(
         _calcMatrixForRectInsidePage(pageNumber: pageNumber, rect: rect, anchor: anchor),
         pageNumber: pageNumber,
@@ -3925,7 +3930,7 @@ class _PdfViewerState extends State<PdfViewer>
       duration: duration,
       anchor: anchor,
     );
-    _setCurrentPageNumber(pageNumber);
+    if (completed) _setCurrentPageNumber(pageNumber);
   }
 
   Future<bool> _goToDest(PdfDest? dest, {Duration duration = const Duration(milliseconds: 200)}) async {
@@ -3934,11 +3939,11 @@ class _PdfViewerState extends State<PdfViewer>
     if (dest != null) {
       _gotoTargetPageNumber = dest.pageNumber;
     }
-    await _goTo(_snapDestination(m, pageNumber: dest?.pageNumber), duration: duration);
-    if (dest != null) {
+    final completed = await _animateTo(_snapDestination(m, pageNumber: dest?.pageNumber), duration: duration);
+    if (completed && dest != null) {
       _setCurrentPageNumber(dest.pageNumber);
     }
-    return true;
+    return completed;
   }
 
   double get _currentZoom => _txController.value.zoom;
@@ -6623,7 +6628,7 @@ class PdfViewerController extends ValueListenable<Matrix4> {
   Matrix4 calcMatrixForRectInsidePage({required int pageNumber, required PdfRect rect, PdfPageAnchor? anchor}) =>
       _state._calcMatrixForRectInsidePage(pageNumber: pageNumber, rect: rect, anchor: anchor);
 
-  /// Go to the specified destination.
+  /// Go to the specified destination. Returns false if the destination is invalid or the navigation is interrupted.
   ///
   /// [dest] specifies the destination.
   /// [duration] specifies the duration of the animation.
@@ -6990,11 +6995,13 @@ class PdfViewerController extends ValueListenable<Matrix4> {
             debugPrint('Failed to load font for ${failure.query}: ${failure.error}');
           }
         }
-        if (result.hasLoadedFonts) {
+        if (result.hasLoadedFonts &&
+            isReady &&
+            _state.mounted &&
+            identical(document, associatedDocument) &&
+            documentRef.key == associatedRef.key) {
           final listenable = associatedRef.resolveListenable();
-          if (isReady &&
-              identical(document, associatedDocument) &&
-              identical(listenable.document, associatedDocument)) {
+          if (identical(listenable.document, associatedDocument)) {
             await listenable.load(forceReload: true);
           }
         }
