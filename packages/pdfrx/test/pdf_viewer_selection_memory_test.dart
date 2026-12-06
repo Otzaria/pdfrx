@@ -412,6 +412,33 @@ void main() {
     expect(cache.length, lessThanOrEqualTo(cache.maximumPages));
     await _unmount(tester);
   });
+
+  testWidgets('in-flight prefetched text becomes accessible when its page scrolls into view', (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final document = _Document(3);
+      addTearDown(document.dispose);
+      final gate = document.block(3);
+      final controller = await _mount(tester, document, verticalCacheExtent: 4);
+      final page = controller.layout.pageLayouts[2];
+      final text = find.byKey(const Key('#__pageTextSemantics__:3:0'));
+      await _pumpUntil(tester, () => gate.started.isCompleted);
+      expect(controller.visibleRect.overlaps(page), isFalse);
+
+      await controller.goToPage(pageNumber: 3, duration: Duration.zero);
+      await _pumpFrames(tester, 30);
+      expect(controller.visibleRect.overlaps(page), isTrue);
+      expect(text, findsNothing);
+
+      gate.release.complete();
+      await _pumpFrames(tester, 10);
+      expect(PdfPageTextCache.forDocument(document).get(3), isNotNull);
+      expect(text, findsOneWidget);
+      await _unmount(tester);
+    } finally {
+      semantics.dispose();
+    }
+  });
 }
 
 List<String> _recordClipboardWrites(WidgetTester tester) {
