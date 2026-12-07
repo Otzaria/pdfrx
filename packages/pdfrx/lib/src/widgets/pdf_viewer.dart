@@ -304,7 +304,7 @@ class _PdfViewerState extends State<PdfViewer>
   PdfPageTextCache? _textCache;
   PdfPageTextCacheLease? _textCacheLease;
   ({int? first, int? last, List<int> visible})? _textCachePins;
-  final _pendingTextLoads = <int, Future<PdfPageText?>>{};
+  final _pendingTextLoads = <int, ({Future<PdfPageText?> future, Set<VoidCallback> callbacks})>{};
   Timer? _textSelectionChangedDebounceTimer;
   final double _hitTestMargin = 3.0;
 
@@ -2674,7 +2674,7 @@ class _PdfViewerState extends State<PdfViewer>
       }
 
       if ((!enableLowResolutionPagePreview || pageScale > shownPreviewScale) && partial != null) {
-        partial.draw(canvas, filterQuality, pageImageColorFilter);
+        partial.draw(canvas, rect, filterQuality, pageImageColorFilter);
       }
 
       if (paintedVisiblePages != null && cache.visiblePageNumbers.contains(page.pageNumber)) {
@@ -3039,14 +3039,25 @@ class _PdfViewerState extends State<PdfViewer>
     final text = cache.get(pageNumber);
     if (text != null) return Future.value(text);
     final pending = _pendingTextLoads[pageNumber];
-    if (pending != null && !allowHidden) return pending;
+    if (pending != null && !allowHidden) {
+      if (onTextLoaded != null) pending.callbacks.add(onTextLoaded);
+      return pending.future;
+    }
+    final callbacks = <VoidCallback>{?onTextLoaded};
+    void notifyTextLoaded() {
+      if (!widget.params.isVisible || generation != _resourceGeneration) return;
+      for (final callback in callbacks) {
+        callback();
+      }
+    }
+
     late final Future<PdfPageText?> future;
     future =
         synchronized(() async {
           if (!isActive() || pageNumber > document.pages.length) return null;
           final cached = cache.get(pageNumber);
           if (cached != null) {
-            onTextLoaded?.call();
+            notifyTextLoaded();
             return cached;
           }
           final page = document.pages[pageNumber - 1];
@@ -3065,12 +3076,14 @@ class _PdfViewerState extends State<PdfViewer>
               '${fetched > 0 ? 'NETWORK ${(fetched / 1024).toStringAsFixed(0)}KB' : 'cache hit'}',
             );
           }
-          onTextLoaded?.call();
+          notifyTextLoaded();
           return text;
         }).whenComplete(() {
-          if (identical(_pendingTextLoads[pageNumber], future)) _pendingTextLoads.remove(pageNumber);
+          callbacks.clear();
+          if (identical(_pendingTextLoads[pageNumber]?.future, future)) _pendingTextLoads.remove(pageNumber);
         });
-    return _pendingTextLoads[pageNumber] = future;
+    _pendingTextLoads[pageNumber] = (future: future, callbacks: callbacks);
+    return future;
   }
 
   bool _hitTestForTextSelection(ui.Offset position) {
@@ -4256,7 +4269,7 @@ class _PdfViewerState extends State<PdfViewer>
         continue;
       }
       final page = _document!.pages[pageIndex];
-      final text = _getCachedTextOrDelayLoadText(pageIndex + 1, onTextLoaded: () => _updateTextSelection());
+      final text = _getCachedTextOrDelayLoadText(pageIndex + 1, onTextLoaded: _updateTextSelection);
       if (text == null) continue;
       final pt = point.translate(-pageRect.left, -pageRect.top).toPdfPoint(page: page, scaledPageSize: pageRect.size);
       final index = _textSelectionIndexes.forText(text).nearest(text.charRects, pt, maximumDistance: hitTestMargin);
@@ -5245,7 +5258,7 @@ class _PdfViewerState extends State<PdfViewer>
       return PdfPageTextRange(pageText: second.text, start: 0, end: second.index + 1);
     }
     if (first.text.pageNumber < pageNumber && pageNumber < second.text.pageNumber) {
-      final text = _getCachedTextOrDelayLoadText(pageNumber, onTextLoaded: () => _invalidate());
+      final text = _getCachedTextOrDelayLoadText(pageNumber);
       if (text == null) return null;
       return PdfPageTextRange(pageText: text, start: 0, end: text.fullText.length);
     }
@@ -5889,13 +5902,24 @@ class _PdfImageWithScaleAndRect extends _PdfImageWithScale {
   int get bottom => top + height;
   int get right => left + width;
 
-  void draw(Canvas canvas, [FilterQuality filterQuality = FilterQuality.low, ColorFilter? colorFilter]) {
+  /// Draws the image on the page at [pageRect], its current place in the layout. The image was rendered for
+  /// [PartialRenderingRegion.pageRect]; when measuring other pages has moved the page since then, the image moves
+  /// with it until its replacement is rendered.
+  void draw(Canvas canvas, Rect pageRect, [FilterQuality filterQuality = FilterQuality.low, ColorFilter? colorFilter]) {
+    final renderedPageRect = region.pageRect;
     canvas.save();
-    canvas.clipRect(region.pageRect);
+    canvas.clipRect(pageRect);
     canvas.drawImageRect(
       image,
       Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
-      rect,
+      pageRect == renderedPageRect
+          ? rect
+          : Rect.fromLTRB(
+              pageRect.left + (rect.left - renderedPageRect.left) * pageRect.width / renderedPageRect.width,
+              pageRect.top + (rect.top - renderedPageRect.top) * pageRect.height / renderedPageRect.height,
+              pageRect.left + (rect.right - renderedPageRect.left) * pageRect.width / renderedPageRect.width,
+              pageRect.top + (rect.bottom - renderedPageRect.top) * pageRect.height / renderedPageRect.height,
+            ),
       Paint()
         ..filterQuality = filterQuality
         ..colorFilter = colorFilter,
