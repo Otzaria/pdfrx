@@ -1148,7 +1148,15 @@ class _PdfViewerState extends State<PdfViewer>
     final isViewSizeChanged = oldSize != viewSize;
     _viewSize = viewSize;
     if (isViewSizeChanged) _layoutDirty = true;
-    final isLayoutChanged = _relayoutPages();
+    // A matrix jump cannot follow moved pages, and re-anchoring would cancel it; relayout once it lands,
+    // unless the page count changed and the layout indices must stay valid.
+    final deferForMatrixJump =
+        !isViewSizeChanged &&
+        _layout != null &&
+        _animController.isAnimating &&
+        _retargetNavigation == null &&
+        !(_layoutDirty && _layout!.pageLayouts.length != _document?.pages.length);
+    final isLayoutChanged = !deferForMatrixJump && _relayoutPages();
     if (_retargetNavigation != null && oldSnapshot.layout?.pageLayouts.length != _layout?.pageLayouts.length) {
       _animController.stop();
       _retargetNavigation = null;

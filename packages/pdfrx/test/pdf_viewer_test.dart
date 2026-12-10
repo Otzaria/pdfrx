@@ -2849,6 +2849,53 @@ void main() {
         }
       });
     }
+
+    for (final smart in [false, true]) {
+      testWidgets('a matrix jump lands and then takes the measured layout (smart: $smart)', (tester) async {
+        final document = _TestDocument(10, loadAllOnProgressive: false, unloadedPageHeight: 400);
+        document.loadPagesForTest([2, 8]);
+        final controller = PdfViewerController();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: PdfViewer(
+              PdfDocumentRefDirect(document, autoDispose: false),
+              controller: controller,
+              initialPageNumber: 8,
+              params: PdfViewerParams(
+                sizeDelegateProvider: smart
+                    ? const PdfViewerSizeDelegateProviderSmart()
+                    : const PdfViewerSizeDelegateProviderLegacy(),
+                behaviorControlParams: const PdfViewerBehaviorControlParams(
+                  trailingPageLoadingDelay: Duration(hours: 1),
+                ),
+              ),
+            ),
+          ),
+        );
+        await _pumpPaintWork(tester);
+        expect(controller.pageNumber, 8);
+        var completed = false;
+        unawaited(
+          controller
+              .goTo(
+                controller.calcMatrixFor(controller.layout.pageLayouts[1].center, zoom: controller.currentZoom),
+                duration: const Duration(milliseconds: 500),
+              )
+              .then((_) => completed = true),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 20));
+        document.loadPagesForTest([4, 5]);
+        await _pumpPaintWork(tester);
+        expect(controller.pageNumber, 2);
+        expect(completed, isTrue);
+        // Pages 4 and 5 are measured at twice the height of the unmeasured page 3.
+        expect(controller.layout.pageLayouts[3].height, greaterThan(controller.layout.pageLayouts[2].height * 1.5));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(hours: 1));
+        await tester.runAsync(document.dispose);
+      });
+    }
   });
 
   testWidgets('pages measured above the current page do not move it for a frame', (tester) async {
