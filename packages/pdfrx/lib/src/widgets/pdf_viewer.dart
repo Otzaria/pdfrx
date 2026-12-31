@@ -340,6 +340,9 @@ class _PdfViewerState extends State<PdfViewer>
   /// The starting/ending point of the text selection.
   PdfTextSelectionPoint? _selA, _selB;
 
+  /// Where a free (mouse/pen) drag started, and whether it started past the middle of that character.
+  ({PdfTextSelectionPoint point, bool pastMiddle})? _panAnchor;
+
   /// Cached output text for the active selection, without intermediate page geometry.
   ({PdfTextSelectionPoint a, PdfTextSelectionPoint b, String text})? _selectedTextSnapshot;
   final _textCopyInvalidators = <void Function(PdfDocumentPageStatusChangedEvent)>{};
@@ -4324,7 +4327,9 @@ class _PdfViewerState extends State<PdfViewer>
     _selPartMoving = _TextSelectionPart.free;
     _isSelectingAllText = false;
     _contextMenuDocumentPosition = null;
-    _selA = _findTextAndIndexForPoint(_globalToDocument(details.globalPosition));
+    final point = _globalToDocument(details.globalPosition);
+    _selA = _findTextAndIndexForPoint(point);
+    _panAnchor = _selA == null ? null : (point: _selA!, pastMiddle: _isPastMiddle(_selA!, point!));
     _selB = null;
     _updateTextSelection();
     _requestFocus();
@@ -4345,10 +4350,57 @@ class _PdfViewerState extends State<PdfViewer>
   void _updateTextSelectRectTo(Offset? panTo) {
     if (_selPartMoving != _TextSelectionPart.free) return;
     final to = _findTextAndIndexForPoint(panTo);
-    if (to != null) {
+    if (to == null) return;
+    final anchor = _panAnchor;
+    if (anchor != null && anchor.point.text.pageNumber == to.text.pageNumber) {
+      // Like text fields, select up to the caret nearest the pointer: a character is selected only when the
+      // pointer passes its middle, so releasing in a word gap or at the edge of the next word does not take
+      // the first letter of that word.
+      final from = anchor.point.index + (anchor.pastMiddle ? 1 : 0);
+      final until = to.index + (_isPastMiddle(to, panTo!) ? 1 : 0);
+      if (from == until) {
+        _selA = anchor.point;
+        _selB = null;
+      } else if (from < until) {
+        _selA = PdfTextSelectionPoint(to.text, from);
+        _selB = PdfTextSelectionPoint(to.text, until - 1);
+      } else {
+        _selA = PdfTextSelectionPoint(to.text, from - 1);
+        _selB = PdfTextSelectionPoint(to.text, until);
+      }
+    } else {
+      if (anchor != null) _selA = anchor.point;
       _selB = to;
-      _updateTextSelection();
     }
+    _updateTextSelection();
+  }
+
+  /// Whether [point] (document coordinates) is past the middle of the character at [p] in its reading direction.
+  bool _isPastMiddle(PdfTextSelectionPoint p, Offset point) {
+    final pageIndex = p.text.pageNumber - 1;
+    final pageRect = _layout!.pageLayouts[pageIndex];
+    final pt = point
+        .translate(-pageRect.left, -pageRect.top)
+        .toPdfPoint(page: _document!.pages[pageIndex], scaledPageSize: pageRect.size);
+    final rect = p.text.charRects[p.index];
+    return switch (_charDirection(p.text, p.index)) {
+      PdfTextDirection.rtl => pt.x < (rect.left + rect.right) / 2,
+      PdfTextDirection.vrtl => pt.y < (rect.top + rect.bottom) / 2,
+      _ => pt.x > (rect.left + rect.right) / 2,
+    };
+  }
+
+  /// The direction of the character at [index]; a character without a known direction (such as a space) takes the
+  /// direction of the nearest character that has one.
+  static PdfTextDirection _charDirection(PdfPageText text, int index) {
+    for (var distance = 0; distance < text.fullText.length; distance++) {
+      for (final i in [index - distance, index + distance]) {
+        if (i < 0 || i >= text.fullText.length) continue;
+        final direction = text.getFragmentForTextIndex(i)?.direction ?? PdfTextDirection.unknown;
+        if (direction != PdfTextDirection.unknown) return direction;
+      }
+    }
+    return PdfTextDirection.ltr;
   }
 
   void _updateTextSelection({bool invalidate = true}) {
