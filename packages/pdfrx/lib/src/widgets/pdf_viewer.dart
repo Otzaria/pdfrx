@@ -340,8 +340,8 @@ class _PdfViewerState extends State<PdfViewer>
   /// The starting/ending point of the text selection.
   PdfTextSelectionPoint? _selA, _selB;
 
-  /// Where a free (mouse/pen) drag started, and whether it started past the middle of that character.
-  ({PdfTextSelectionPoint point, bool pastMiddle})? _panAnchor;
+  /// Where a free (mouse/pen) drag started, and on which side of that character's middle (see [_middleSide]).
+  ({PdfTextSelectionPoint point, int side})? _panAnchor;
 
   /// Cached output text for the active selection, without intermediate page geometry.
   ({PdfTextSelectionPoint a, PdfTextSelectionPoint b, String text})? _selectedTextSnapshot;
@@ -4329,7 +4329,7 @@ class _PdfViewerState extends State<PdfViewer>
     _contextMenuDocumentPosition = null;
     final point = _globalToDocument(details.globalPosition);
     _selA = _findTextAndIndexForPoint(point);
-    _panAnchor = _selA == null ? null : (point: _selA!, pastMiddle: _isPastMiddle(_selA!, point!));
+    _panAnchor = _selA == null ? null : (point: _selA!, side: _middleSide(_selA!, point!));
     _selB = null;
     _updateTextSelection();
     _requestFocus();
@@ -4356,17 +4356,24 @@ class _PdfViewerState extends State<PdfViewer>
       // Like text fields, select up to the caret nearest the pointer: a character is selected only when the
       // pointer passes its middle, so releasing in a word gap or at the edge of the next word does not take
       // the first letter of that word.
-      final from = anchor.point.index + (anchor.pastMiddle ? 1 : 0);
-      final until = to.index + (_isPastMiddle(to, panTo!) ? 1 : 0);
-      if (from == until) {
-        _selA = anchor.point;
-        _selB = null;
-      } else if (from < until) {
+      // A pointer exactly on a middle selects that character.
+      final a = anchor.point.index;
+      final aSide = anchor.side;
+      final b = to.index;
+      final bSide = _middleSide(to, panTo!);
+      final from = a + (aSide > 0 ? 1 : 0);
+      final until = b + (bSide >= 0 ? 1 : 0);
+      final backFrom = a + (aSide >= 0 ? 1 : 0);
+      final backUntil = b + (bSide > 0 ? 1 : 0);
+      if (from < until) {
         _selA = PdfTextSelectionPoint(to.text, from);
         _selB = PdfTextSelectionPoint(to.text, until - 1);
+      } else if (backUntil < backFrom) {
+        _selA = PdfTextSelectionPoint(to.text, backFrom - 1);
+        _selB = PdfTextSelectionPoint(to.text, backUntil);
       } else {
-        _selA = PdfTextSelectionPoint(to.text, from - 1);
-        _selB = PdfTextSelectionPoint(to.text, until);
+        _selA = anchor.point;
+        _selB = null;
       }
     } else {
       if (anchor != null) _selA = anchor.point;
@@ -4375,19 +4382,22 @@ class _PdfViewerState extends State<PdfViewer>
     _updateTextSelection();
   }
 
-  /// Whether [point] (document coordinates) is past the middle of the character at [p] in its reading direction.
-  bool _isPastMiddle(PdfTextSelectionPoint p, Offset point) {
+  /// Where [point] (document coordinates) is relative to the middle of the character at [p] in its reading
+  /// direction: -1 before it, 0 on it, 1 past it.
+  int _middleSide(PdfTextSelectionPoint p, Offset point) {
     final pageIndex = p.text.pageNumber - 1;
     final pageRect = _layout!.pageLayouts[pageIndex];
     final pt = point
         .translate(-pageRect.left, -pageRect.top)
         .toPdfPoint(page: _document!.pages[pageIndex], scaledPageSize: pageRect.size);
     final rect = p.text.charRects[p.index];
-    return switch (_charDirection(p.text, p.index)) {
-      PdfTextDirection.rtl => pt.x < (rect.left + rect.right) / 2,
-      PdfTextDirection.vrtl => pt.y < (rect.top + rect.bottom) / 2,
-      _ => pt.x > (rect.left + rect.right) / 2,
+    final progress = switch (_charDirection(p.text, p.index)) {
+      PdfTextDirection.rtl => (rect.left + rect.right) / 2 - pt.x,
+      PdfTextDirection.vrtl => (rect.top + rect.bottom) / 2 - pt.y,
+      _ => pt.x - (rect.left + rect.right) / 2,
     };
+    // Coordinates make a round trip through the view transform.
+    return progress.abs() < 1e-6 ? 0 : progress.sign.toInt();
   }
 
   /// The direction of the character at [index]; a character without a known direction (such as a space) takes the
